@@ -24,6 +24,12 @@ The `pages/api` directory is mapped to `/api/*`. Files in this directory are tre
 
 This project uses [`next/font`](https://nextjs.org/docs/basic-features/font-optimization) to automatically optimize and load Inter, a custom Google Font.
 
+## Online code execution
+
+The editor sends submissions to the same-origin `POST /api/execute` route, which forwards them to Judge0 CE. The available languages are C (50), C++ (54), Java (62), Python (71), JavaScript/Node.js (63), Go (60), and PHP (68). Source code is limited to 50,000 characters, stdin to 10,000 characters, and each client IP is limited to 10 requests per minute. Submitted programs run on Judge0, not on this application server.
+
+The rate-limit counters are held in process memory. Deployments with multiple application instances should use a shared rate-limiting store or an upstream rate limiter for a global limit.
+
 ## Learn More
 
 To learn more about Next.js, take a look at the following resources:

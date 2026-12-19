@@ -1,4 +1,15 @@
 const sampleCode = {
+    c: `#include <stdio.h>
+
+int main(void) {
+    printf("Hello C\\n");
+    return 0;
+}`,
+    java: `public class Main {
+    public static void main(String[] args) {
+        System.out.println("Hello Java");
+    }
+}`,
     python: `print("Hello Python")`,
     javascript: `console.log("Hello JavaScript")`,
     go: `package main
@@ -7,7 +18,9 @@ const sampleCode = {
   func main() {
     fmt.Println("Hello Go!")
   }`,
-    php: `echo "Hello php";`,
+    php: `<?php
+echo "Hello PHP";
+?>`,
     rust: `fn main() { 
   println!("Hello Rust");
   }`,

@@ -1,179 +1,288 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import CodeMirror from '@uiw/react-codemirror';
 import { oneDark } from '@codemirror/theme-one-dark';
-import languages from './Languages';
-const apiurl = process.env.NEXT_PUBLIC_API_URL;
+import languages, { LanguageName } from './Languages';
+
+const CopyIcon = () => (
+  <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="11" height="11" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>
+);
+
+interface ExecutionResult {
+  stdout: string | null;
+  stderr: string | null;
+  compile_output: string | null;
+  status: { id: number; description: string };
+  time: string | null;
+  memory: number | null;
+}
 
 const Editor = () => {
-  const [isDarkMode, setIsDarkMode] = useState<boolean>(true);
+  const [isDarkMode, setIsDarkMode] = useState(true);
+  const [code, setCode] = useState(languages.python.sampleCode);
+  const [filename, setFileName] = useState('main.py');
+  const [codeByLanguage, setCodeByLanguage] = useState<Record<LanguageName, string>>({
+    c: languages.c.sampleCode,
+    cpp: languages.cpp.sampleCode,
+    java: languages.java.sampleCode,
+    python: languages.python.sampleCode,
+    javascript: languages.javascript.sampleCode,
+    go: languages.go.sampleCode,
+    php: languages.php.sampleCode,
+  });
+  const [stdin, setStdin] = useState('');
+  const [output, setOutput] = useState('');
+  const [executionResult, setExecutionResult] = useState<ExecutionResult | null>(null);
+  const [language, setLanguage] = useState<LanguageName>('python');
+  const [isError, setIsError] = useState(false);
+  const [isLoading, setIsLoading] = useState(false);
+  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
-    const userPrefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-    setIsDarkMode(userPrefersDark);
+    setIsDarkMode(window.matchMedia('(prefers-color-scheme: dark)').matches);
   }, []);
 
-  const [code, setCode] = useState<string>(languages['python'].sampleCode);
-  const [filename, setFileName] = useState<string>('main.py');
-  const [output, setOutput] = useState<string>('');
-  const [language, setLanguage] = useState<'python' | 'javascript' | 'go' | 'php' | 'rust' | 'cpp'>('python');
-  const [outputColor, setOutputColor] = useState<string>('text-green-500');
-  const [isLoading, setIsLoading] = useState<boolean>(false);
-  const [showBackendPopup, setShowBackendPopup] = useState(true);
+  useEffect(() => {
+    const handleShortcut = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+        event.preventDefault();
+        void handleRunCode();
+      }
+    };
+    window.addEventListener('keydown', handleShortcut);
+    return () => window.removeEventListener('keydown', handleShortcut);
+  });
 
-  const handleLanguageChange = (lang: 'python' | 'javascript' | 'go' | 'php' | 'rust' | 'cpp') => {
+  const handleLanguageChange = (lang: LanguageName) => {
     setLanguage(lang);
     setOutput('');
+    setExecutionResult(null);
+    setIsError(false);
     setFileName(`main${languages[lang].fileExtension}`);
-    setCode(languages[lang].sampleCode);
+    setCode(codeByLanguage[lang]);
   };
 
-  const executeCode = async (code: string, lang: string): Promise<string> => {
-    try {
-      const response = await fetch(`${apiurl}/api/execute-${lang}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code }),
-      });
+  const handleCodeChange = (value: string) => {
+    setCode(value);
+    setCodeByLanguage((current) => ({ ...current, [language]: value }));
+  };
 
-      if (!response.ok) {
-        throw new Error(`Server error: ${response.statusText}`);
-      }
+  const executeCode = async (): Promise<ExecutionResult> => {
+    const response = await fetch('/api/execute', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ source_code: code, language_id: languages[language].judge0Id, stdin }),
+    });
+    const result = await response.json();
 
-      const result = await response.json();
-      setOutputColor(result.isError ? 'text-red-500' : 'text-green-500');
-      return result.output;
-    } catch (error) {
-      return `Error: ${error}`;
+    if (!response.ok) {
+      throw new Error(result.error || `Server returned ${response.status}`);
     }
+
+    return result;
   };
 
   const handleRunCode = async () => {
     setIsLoading(true);
     setOutput('');
-    let outputBuffer = '';
+    setExecutionResult(null);
+    setIsError(false);
 
     try {
-      const result = await executeCode(code, language);
-      outputBuffer = result || 'Execution successful';
-      outputBuffer += '\n\n=== Finished ===';
+      const result = await executeCode();
+      const sections = [
+        result.stdout,
+        result.compile_output ? `Compilation output:\n${result.compile_output}` : null,
+        result.stderr ? `Standard error:\n${result.stderr}` : null,
+      ].filter((section): section is string => Boolean(section));
+      setExecutionResult(result);
+      setIsError(result.status.id !== 3);
+      setOutput(sections.join('\n\n') || 'Program finished with no output.');
     } catch (error) {
-      outputBuffer = `Error: ${error}`;
+      setIsError(true);
+      setExecutionResult(null);
+      setOutput(`Could not execute code.\n${error instanceof Error ? error.message : String(error)}\n\nMake sure the backend service is available.`);
+    } finally {
+      setIsLoading(false);
     }
-
-    setOutput(outputBuffer);
-    setIsLoading(false);
   };
 
-  const handleClear = () => {
-    setOutput('');
+  const copyCode = async () => {
+    await navigator.clipboard.writeText(code);
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1400);
   };
 
-  const toggleTheme = () => {
-    setIsDarkMode(!isDarkMode);
+  const downloadCode = () => {
+    const blob = new Blob([code], { type: 'text/plain' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = filename;
+    anchor.click();
+    URL.revokeObjectURL(url);
   };
 
-  const editorTheme = isDarkMode ? oneDark : 'light';
-  const appBackground = isDarkMode ? 'bg-gray-800' : 'bg-gray-100';
-
-  const lightModeEditorStyle = {
-    backgroundColor: '#f5f5f5',
-    color: '#333333',
-    borderRadius: '8px',
-    padding: '1rem',
-    boxShadow: '0px 4px 10px rgba(0, 0, 0, 0.1)',
-  };
-
-  const languageSelectorBg = isDarkMode ? 'bg-[#2d3436]' : 'bg-[#e3e4e8]';
+  const languageLabel = languages[language].label;
+  const statusLabel = executionResult?.status.description ?? (output ? 'Execution failed' : 'Waiting for execution');
 
   return (
-    <div className={`w-full min-h-screen ${appBackground} font-mono flex flex-col md:flex-row transition-all`}>
-      {showBackendPopup && (
-          <div className="fixed top-0 left-0 w-full h-full flex items-center justify-center bg-black bg-opacity-70 z-50 backdrop-blur-sm">
-            <div className="bg-white rounded-3xl p-8 shadow-xl max-w-md text-center space-y-6 border-l-8 border-blue-500 animate-fade-in font-sans">
-              <div className="text-4xl font-extrabold text-blue-600 flex justify-center items-center space-x-3">
-                <span className="inline-block transform transition-transform duration-500 ease-in-out hover:scale-110">🚀</span>
-                <span>Notice</span>
-              </div>
-              <p className="text-gray-800 text-lg leading-relaxed">
-                I&apos;ve deployed the backend locally.<br />
-                Want to test this? Just let me know through{' '}
-                <a href="mailto:kappalasaimohith2003@gmail.com" className="text-blue-600 underline hover:text-blue-800 font-bold">mail</a><br />
-                I&apos;ll run my backend. <span className="text-blue-600">👨‍💻</span>
-              </p>
+    <main className={`ide-app ${isDarkMode ? 'theme-dark' : 'theme-light'}`}>
+      <header className="topbar">
+        <div className="brand">
+          <div className="brand-mark">&lt;/&gt;</div>
+          <span>Code<span>Space</span></span>
+        </div>
+        <div className="topbar-actions">
+          <label className="language-select-label">
+            <span>Language</span>
+            <select
+              aria-label="Select programming language"
+              value={language}
+              onChange={(event) => handleLanguageChange(event.target.value as LanguageName)}
+            >
+              {Object.entries(languages).map(([key, config]) => (
+                <option key={key} value={key}>{config.label}</option>
+              ))}
+            </select>
+          </label>
+          <div className="status-pill"><span /> Judge0 CE</div>
+          <button className="icon-button" onClick={() => setIsDarkMode((value) => !value)} title="Toggle theme" aria-label="Toggle theme">
+            {isDarkMode ? (
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.42 1.42M17.65 17.65l1.42 1.42M2 12h2M20 12h2M4.93 19.07l1.42-1.42M17.65 6.35l1.42-1.42"/></svg>
+            ) : (
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z"/></svg>
+            )}
+          </button>
+          <button className="run-button" onClick={handleRunCode} disabled={isLoading}>
+            {isLoading ? <span className="spinner" /> : <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4l13 8-13 8V4Z"/></svg>}
+            <span>{isLoading ? 'Running' : 'Run code'}</span>
+            <kbd>Ctrl ↵</kbd>
+          </button>
+        </div>
+      </header>
+
+      <section className="workspace">
+        <aside className="language-rail">
+          <div className="rail-label">Languages</div>
+          <div className="language-list">
+            {(Object.keys(languages) as LanguageName[]).map((lang) => {
+              const config = languages[lang];
+              return (
               <button
-                className="mt-2 px-8 py-3 bg-blue-600 text-white font-semibold rounded-full shadow-lg hover:bg-blue-700 hover:shadow-blue-500/70 transition transform hover:scale-105 focus:outline-none focus:ring-4 focus:ring-blue-300"
-                onClick={() => setShowBackendPopup(false)}
+                key={lang}
+                className={`language-button ${language === lang ? 'active' : ''}`}
+                onClick={() => handleLanguageChange(lang)}
+                title={config.label}
+                aria-label={`Select ${config.label}`}
               >
-                Got it!
+                <img src={config.icon} alt="" />
+                <span>{config.label}</span>
+              </button>
+              );
+            })}
+          </div>
+        </aside>
+
+        <div className="editor-panel">
+          <div className="panel-toolbar">
+            <div className="file-tab">
+              <span className="file-dot" />
+              <span>{filename}</span>
+            </div>
+            <div className="toolbar-actions">
+              <button onClick={copyCode} title="Copy code"><CopyIcon /><span>{copied ? 'Copied' : 'Copy'}</span></button>
+              <button onClick={downloadCode} title="Download file">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>
+                <span>Save</span>
               </button>
             </div>
           </div>
-        )}
-
-      <div className={`flex justify-start md:flex-col items-center md:items-start ${languageSelectorBg} p-2 space-x-4 md:space-x-0 md:space-y-4`}>
-        {Object.entries(languages).map(([lang, config]) => (
-          <button
-            key={lang}
-            onClick={() => handleLanguageChange(lang as 'python' | 'javascript' | 'go' | 'php' | 'rust' | 'cpp')}
-            className={`w-14 h-14 flex justify-center items-center rounded-full transition-transform transform duration-200 ease-in-out ${language === lang ? 'bg-gradient-to-r from-blue-500 to-indigo-600 scale-110 shadow-lg' : 'bg-gray-100 hover:bg-blue-700 hover:shadow-md'}`}
-          >
-            <img src={config.icon} alt={lang} className="w-12 h-12 object-cover rounded-full" />
-          </button>
-        ))}
-      </div>
-
-      <div className="flex flex-col w-full p-4 md:w-3/5 md:border-r border-transparent">
-        <div className="flex justify-between items-center bg-gray-800 p-2 rounded-lg text-left shadow-lg mb-4">
-          <span className="text-sm text-[#ffffff]">{filename}</span>
-          <div className="flex items-center">
-            <button
-              onClick={toggleTheme}
-              className={`p-3 mr-4 rounded-full transition-all duration-300 ${!isDarkMode ? 'bg-white text-black' : 'bg-black text-white'} hover:scale-105`}
-            >
-              {isDarkMode ? 'Light Mode' : 'Dark Mode'}
-            </button>
-            <button
-              className={`bg-gradient-to-r from-green-400 to-blue-500 text-white p-3 rounded-full shadow-md text-lg transition-all duration-[1300ms] transform flex items-center justify-center`}
-              onClick={handleRunCode}
-              disabled={isLoading}
-            >
-              {isLoading ? (
-                <div className="relative w-8 h-8 border-t-4 border-red-500 border-solid rounded-full animate-spin"></div>
-              ) : (
-                'Run'
-              )}
-            </button>
+          <div className="editor-surface">
+            <CodeMirror
+              value={code}
+              height="100%"
+              extensions={[languages[language].extension()]}
+              theme={isDarkMode ? oneDark : 'light'}
+              onChange={handleCodeChange}
+              basicSetup={{
+                lineNumbers: true,
+                foldGutter: true,
+                highlightActiveLine: true,
+                highlightActiveLineGutter: true,
+                bracketMatching: true,
+                autocompletion: true,
+              }}
+            />
+          </div>
+          <div className="stdin-panel">
+            <label htmlFor="stdin-input">Custom input (stdin)</label>
+            <textarea
+              id="stdin-input"
+              value={stdin}
+              onChange={(event) => setStdin(event.target.value)}
+              placeholder="Enter input for your program..."
+              spellCheck={false}
+            />
+          </div>
+          <div className="editor-footer">
+            <span>Ln 1, Col 1</span>
+            <span>Spaces: 2</span>
+            <span>{languageLabel}</span>
           </div>
         </div>
-        <CodeMirror
-          value={code}
-          height="80vh"
-          extensions={[languages[language].extension()]}
-          theme={editorTheme}
-          onChange={(value) => setCode(value)}
-          style={isDarkMode ? undefined : lightModeEditorStyle}
-          className="w-full text-lg p-4 rounded-lg shadow-xl transition-all"
-        />
-      </div>
 
-      <div className={`w-full p-4 md:w-2/5 md:border-l border-transparent ${isDarkMode ? 'bg-black text-teal-50' : 'bg-gray-100 text-black'}`}>
-        <div className="flex justify-between items-center mb-4">
-          <div className="text-lg">Output:</div>
-          <button
-            className="bg-red-600 text-white p-3 rounded-full shadow-md"
-            onClick={handleClear}
-          >
-            Clear
-          </button>
-        </div>
-        <pre 
-          className={`text-lg font-mono whitespace-pre-wrap break-words rounded-lg shadow-md p-4 transition-all ${isDarkMode ? 'bg-gray-800' : 'bg-white'} ${outputColor}`}
-          style={{ display: output ? 'block' : 'none' }}
-        >
-          {output}
-        </pre>
-      </div>
-    </div>
+        <aside className="output-panel">
+          <div className="output-header">
+            <div>
+              <span className={`output-indicator ${output ? (isError ? 'error' : 'success') : ''}`} />
+              <h2>Output</h2>
+            </div>
+            <button
+              className="clear-button"
+              onClick={() => {
+                setOutput('');
+                setExecutionResult(null);
+                setIsError(false);
+              }}
+              disabled={!output}
+            >
+              Clear output
+            </button>
+          </div>
+          <div className="output-body">
+            {isLoading ? (
+              <div className="output-empty running">
+                <span className="spinner large" />
+                <p>Executing code...</p>
+              </div>
+            ) : output ? (
+              <>
+                {executionResult && (
+                  <div className={`execution-summary ${isError ? 'error-output' : ''}`}>
+                    <strong>{executionResult.status.description}</strong>
+                    <span>Time: {executionResult.time ?? '—'} s</span>
+                    <span>Memory: {executionResult.memory === null ? '—' : `${executionResult.memory} KB`}</span>
+                  </div>
+                )}
+                <pre className={isError ? 'error-output' : ''}>{output}</pre>
+              </>
+            ) : (
+              <div className="output-empty">
+                <div className="terminal-icon">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17l6-5-6-5M12 19h8"/></svg>
+                </div>
+                <h3>Ready to run</h3>
+                <p>Your program output will appear here.</p>
+                <button onClick={handleRunCode}><span>▶</span> Run code</button>
+              </div>
+            )}
+          </div>
+          <div className="output-footer">
+            <span><i /> {isLoading ? 'Executing' : statusLabel}</span>
+          </div>
+        </aside>
+      </section>
+    </main>
   );
 };
 
